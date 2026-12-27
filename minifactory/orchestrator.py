@@ -508,7 +508,7 @@ class Factory:
         """Keep a cut-off coder's work if the real tests say it is an improvement."""
         if task.kind != "coder" or not self.state.red_proof.get("failed"):
             return                      # before the red proof there is nothing to judge it by
-        if not (ws.run_tests().startswith("TESTS PASS") or ws.made_progress()):
+        if not (ws.run_tests()[0] or ws.made_progress()):
             return
         if worktree.commit_all(wt, f"factory: {task.id} (cut off) {task.title}"[:120]):
             task.status, task.note = "done", "cut off before it reported; the tests improved"

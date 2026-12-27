@@ -442,7 +442,7 @@ runs/needs_you.md     the human queue
 ## Its own tests
 
 ```bash
-python -m unittest discover -s tests -v    # 174 tests, about a minute
+python -m unittest discover -s tests -v    # 176 tests, about a minute
 ```
 
 They cover the mechanisms that must not be talk-past-able: frozen files,

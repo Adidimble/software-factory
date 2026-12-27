@@ -12,7 +12,7 @@ from unittest import mock
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from minifactory import cli, fixes, forge, llm, locks, prcheck, worktree   # noqa: E402
+from minifactory import cli, fixes, forge, ledger, llm, locks, prcheck, worktree   # noqa: E402
 from minifactory.state import RunState   # noqa: E402
 
 
@@ -84,6 +84,42 @@ class Lifecycle(Runs):
         repo = json.loads((self.run / "config.json").read_text())["repo"]
         trees = subprocess.run(["git", "worktree", "list"], cwd=repo, capture_output=True, text=True)
         self.assertEqual(len(trees.stdout.splitlines()), 1, trees.stdout)
+        self.cli("resume", "r1", "--quiet")
+        self.assertEqual(self.status(), "done")
+
+    def cut_off(self, wrote=None):
+        """Use up the money right after the coder has written its file."""
+        real = llm.MockProvider.call
+
+        def call(provider, **kw):
+            n = provider.counters.get(kw["who"], 0)
+            if kw["who"].startswith("coder:") and n == 2:
+                raise ledger.BudgetReached("the limit is used up")
+            resp = real(provider, **kw)
+            if wrote is not None and kw["who"].startswith("coder:") and n == 1:
+                resp.content[0].input = {**resp.content[0].input, "content": wrote}
+            return resp
+        with mock.patch.object(llm.MockProvider, "call", call):
+            self.build()
+        self.assertEqual(self.status(), "budget_exhausted")
+        state = RunState.load(self.run / "state.json")
+        repo = json.loads((self.run / "config.json").read_text())["repo"]
+        self.assertEqual(len(worktree.git(repo, "worktree", "list").splitlines()), 1)
+        code = worktree.git(repo, "show", "factory/int-r1:src/calculator/__init__.py")
+        return state.tasks[-1], code
+
+    def test_work_that_was_cut_off_is_kept_when_the_tests_improved(self):
+        task, code = self.cut_off()
+        self.assertEqual((task.kind, task.status), ("coder", "done"), task.note)
+        self.assertIn("cut off", task.note)
+        self.assertIn("cannot divide by zero", code)
+        self.cli("resume", "r1", "--quiet")
+        self.assertEqual(self.status(), "done")
+
+    def test_work_that_was_cut_off_is_dropped_when_they_did_not(self):
+        task, code = self.cut_off(wrote="broken = True\n")
+        self.assertNotEqual(task.status, "done")
+        self.assertIn("NotImplementedError", code)
         self.cli("resume", "r1", "--quiet")
         self.assertEqual(self.status(), "done")
 
