@@ -935,6 +935,11 @@ def make_handler(runs: Runs, github: GitHub, token: str, port: int):
             try:
                 size = int(self.headers.get("Content-Length") or 0)
                 if not 0 <= size <= 100_000:
+                    # Read it anyway, within reason: closing on unread data resets the
+                    # connection, and the page would never see why it was refused.
+                    for _ in range(min(max(size, 0), 10_000_000) // 65_536):
+                        self.rfile.read(65_536)
+                    self.rfile.read(min(max(size, 0), 10_000_000) % 65_536)
                     raise ValueError
                 body = json.loads(self.rfile.read(size) or b"{}")
                 if not isinstance(body, dict):
