@@ -39,6 +39,24 @@ def _clip(s: str, limit: int = MAX_OUTPUT_CHARS) -> str:
 
 # android_verify | python unittest | node --test (TAP)
 _FAILING = re.compile(r"^\s*(?:FAILED-TEST |(?:FAIL|ERROR): |not ok \d+ - )(.+?)\s*$", re.M)
+# node --test (spec, its default since Node 23). The time differs on every run, so it is not the name.
+_FAILING_NODE = re.compile(r"^\s*\u2716 (.+?) \(\d[\d.]*ms\)\s*$", re.M)
+# pytest's short summary. The message after " - " is not the name either.
+_FAILING_PYTEST = re.compile(r"^(?:FAILED|ERROR) (\S+\.py(?:::.+?)?)(?: - .*)?$", re.M)
+
+
+def failing_tests(output: str) -> set[str]:
+    """The names of the failing tests, for every runner we can read."""
+    return {name for pattern in (_FAILING, _FAILING_NODE, _FAILING_PYTEST)
+            for name in pattern.findall(output)}
+
+
+def could_not_load(name: str) -> bool:
+    """Is this "failure" a test file that never loaded, rather than a test that ran?
+
+    unittest reports such a file as a _FailedTest; node and pytest report its path.
+    """
+    return "_FailedTest" in name or bool(re.search(r"\.(?:py|[cm]?[jt]s)$", name))
 
 
 class Workspace:
@@ -52,6 +70,7 @@ class Workspace:
         self.baseline_failing: set[str] = set()   # red before this task started
         self.last_failing: set[str] = set()
         self.last_compiled = False
+        self.last_finished = False      # the command started and exited by itself
         # Frozen paths are the acceptance suite. Making this a tool-level refusal
         # rather than a prompt instruction closes the single most expensive hole
         # in agentic coding: an agent that cannot fix the code edits the test
@@ -178,6 +197,8 @@ class Workspace:
 
     # -- ground truth --------------------------------------------------------
     def run_tests(self, timeout: int = 240) -> tuple[bool, str]:
+        # Whatever the last run said is not true of this one.
+        self.last_failing, self.last_compiled, self.last_finished = set(), False, False
         if not self.test_cmd:
             return False, "no test command configured"
         # Do not let the test run dirty the repo with bytecode: a tracked .pyc
@@ -195,6 +216,7 @@ class Workspace:
         except OSError as exc:
             return False, f"could not run tests: {exc}"
         out = (proc.stdout or "") + (("\n" + proc.stderr) if proc.stderr else "")
-        self.last_failing = set(_FAILING.findall(out))      # before clipping
+        self.last_finished = True
+        self.last_failing = failing_tests(out)      # before clipping
         self.last_compiled = "COMPILE ERROR" not in out
         return proc.returncode == 0, _clip(out.strip() or f"(exit {proc.returncode}, no output)")

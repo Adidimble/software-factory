@@ -324,6 +324,11 @@ from the same misunderstanding they are supposed to catch.
    [`gate_red_first`](minifactory/gates.py) (G2a) refuses the run unless it
    **fails**. A suite that passes against stubs asserts nothing, and this is
    the cheapest check in the entire system.
+
+   Red alone is not proof, though. A test command is also red when it finds no
+   tests, hangs, or was failing already. So it runs once before the suite is
+   added and once after, and the gate wants a failure that is new. What it
+   cannot tell, it refuses.
 4. **Freeze.** The suite's paths go into `state.frozen_paths`, and
    [`Workspace._require_write`](minifactory/tools.py) refuses any write to
    them:

@@ -1,6 +1,6 @@
 """Command line.
 
-  minifactory run "<intent>" --repo example --test-cmd "python tests/run_tests.py" --mock
+  minifactory run "<intent>" --repo example --mock
   minifactory show [run_id]
   minifactory queue
 """

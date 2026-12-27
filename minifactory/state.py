@@ -145,6 +145,8 @@ class RunState:
     questions: list[OpenQuestion] = field(default_factory=list)
     acceptance_files: list[str] = field(default_factory=list)
     frozen_paths: list[str] = field(default_factory=list)
+    # the test command's result before the acceptance suite was added
+    tests_before: dict = field(default_factory=dict)
     red_proof: dict = field(default_factory=lambda: {"ran": False, "failed": False, "detail": ""})
     baseline_rev: str = ""
     status: str = "running"

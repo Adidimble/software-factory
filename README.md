@@ -28,7 +28,7 @@ thing anyway, and tells you exactly what it decided on your behalf:
   GATES
            PASS  G0-coverage   the request stated no specifics; nothing to cover
            PASS  G1-spec       5 criteria (5 assumed)
-           PASS  G2a-redfirst  suite failed against stubs as required (errors=5)
+           PASS  G2a-redfirst  suite failed against stubs as required (5 new failing test(s))
            PASS  G2-verify     tests pass on the integration branch
            PASS  G3-review     no open must_fix findings
 ```
@@ -116,12 +116,14 @@ because there the order genuinely depends on what gets found.
 |---|---|
 | **G0-coverage** | a stated requirement with no acceptance criterion pointing at it |
 | **G1-spec** | criteria that are not in testable (EARS) form, or no public surface |
-| **G2a-redfirst** | an acceptance suite that *passed* against unimplemented stubs |
+| **G2a-redfirst** | an acceptance suite that *passed* before the code existed, or that nothing shows ever ran |
 | **G2-verify** | your real test command failing on the integration branch |
 | **G3-review** | an unresolved `must_fix` finding |
 
 `finish(done)` past a closed gate is logged as `gate=FINISH passed=False` and
-refused. Try it:
+refused. A failing test command is not enough for G2a either: it runs once
+before the new suite is added and once after, and a failure has to be new. This
+one is always red, so the run stops there, before any code is paid for:
 
 ```bash
 python -m minifactory.cli run "make me a calculator" --repo build/x --new --mock \
@@ -330,8 +332,18 @@ prompt is not a factory.
 
 `--mock` scripts **the model**, and that includes the reviewers: findings in a
 mock review are canned text, not an assessment of the code. Worktrees, the test
-run, the red-first proof, the diff scan and the gates are real. It builds greenfield
-projects only. For a brownfield repo, run live.
+run, the red-first proof, the diff scan and the gates are real. It builds a
+greenfield calculator. The one existing codebase it can change is the bundled
+example; for any other brownfield repo, run live.
+
+```bash
+python -m minifactory.cli run --mock --repo example \
+  "Add division to the calc library, with a clear error when dividing by zero"
+```
+
+A `--test-cmd` of your own must run the tests the factory adds. G2a reads the
+names of failing tests from unittest, pytest, `node --test` and the Android
+verifier. With any other runner it needs your suite to be green to begin with.
 
 ## Running it live
 
@@ -430,7 +442,7 @@ runs/needs_you.md     the human queue
 ## Its own tests
 
 ```bash
-python -m unittest discover -s tests -v    # 160 tests, a few minutes
+python -m unittest discover -s tests -v    # 174 tests, about a minute
 ```
 
 They cover the mechanisms that must not be talk-past-able: frozen files,

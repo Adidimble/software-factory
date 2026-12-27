@@ -13,7 +13,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from minifactory import gates, knowledge          # noqa: E402
 from minifactory.config import GatePolicy          # noqa: E402
 from minifactory.state import RunState             # noqa: E402
-from minifactory.tools import ToolError, Workspace  # noqa: E402
+from minifactory.tools import ToolError, Workspace, could_not_load, failing_tests  # noqa: E402
 
 
 class TestFrozenAcceptanceSuite(unittest.TestCase):
@@ -128,8 +128,85 @@ class TestRedFirstGate(unittest.TestCase):
 
     def test_a_suite_that_fails_against_stubs_is_accepted(self):
         s = RunState(run_id="t", intent="i")
-        s.red_proof = {"ran": True, "failed": True, "detail": "FAILED (errors=5)"}
+        s.red_proof = self.proof(new_failures=["test_a (t.T.test_a)"])
         self.assertTrue(gates.gate_red_first(s)[0])
+
+    @staticmethod
+    def proof(**kw):
+        return {"ran": True, "failed": True, "detail": "d", "compile_error": False,
+                "finished": True, "new_failures": [], "was_green": False, **kw}
+
+    def refused(self, mode="greenfield", **kw):
+        s = RunState(run_id="t", intent="i", mode=mode)
+        s.red_proof = self.proof(**kw)
+        ok, detail = gates.gate_red_first(s)
+        self.assertFalse(ok, detail)
+        return detail
+
+    def test_a_command_that_was_red_already_proves_nothing(self):
+        """No tests found, or only old failures: both look like this."""
+        self.assertIn("NO TESTS RAN", self.refused(detail="NO TESTS RAN"))
+        self.refused(mode="brownfield")
+
+    def test_a_command_that_hung_or_never_started_proves_nothing(self):
+        self.assertIn("timed out", self.refused(finished=False, was_green=True,
+                                                detail="tests timed out after 240s"))
+
+    def test_an_unreadable_runner_counts_when_the_suite_turned_it_red(self):
+        s = RunState(run_id="t", intent="i")
+        s.red_proof = self.proof(was_green=True)
+        self.assertTrue(gates.gate_red_first(s)[0])
+
+    def test_a_suite_that_cannot_load_is_broken_only_where_stubs_exist(self):
+        broken = ["acceptance.test_a (unittest.loader._FailedTest.acceptance.test_a)"]
+        self.assertIn("could not be loaded", self.refused(new_failures=broken))
+        s = RunState(run_id="t", intent="i", mode="brownfield")
+        s.red_proof = self.proof(new_failures=broken)
+        self.assertTrue(gates.gate_red_first(s)[0])
+
+    def test_a_proof_from_an_earlier_version_says_so(self):
+        s = RunState(run_id="t", intent="i")
+        s.red_proof = {"ran": True, "failed": True, "detail": "FAILED (errors=5)"}
+        ok, detail = gates.gate_red_first(s)
+        self.assertTrue(ok)
+        self.assertIn("earlier version", detail)
+
+
+class TestReadingTestRunners(unittest.TestCase):
+    """Copied from the real programs. A name must be the same on every run."""
+
+    def test_node(self):
+        out = ("\u25b6 group\n  \u2716 adds things (1.7648ms)\n  \u2714 fine (0.2796ms)\n"
+               "\u2716 group (3.4171ms)\n\u2716 tests\\b.test.js (56.7147ms)\n\u2139 fail 2\n"
+               "\n\u2716 failing tests:\n\n\u2716 adds things (1.7648ms)\n")
+        names = failing_tests(out)
+        self.assertEqual(names, {"adds things", "group", "tests\\b.test.js"})
+        self.assertEqual({n for n in names if could_not_load(n)}, {"tests\\b.test.js"})
+
+    def test_pytest(self):
+        out = ("FAILED tests/test_p.py::test_x - AssertionError: a - b\n"
+               "FAILED tests/test_p.py::T::test_y[a b]\nERROR tests/test_q.py\n1 error in 0.27s\n")
+        names = failing_tests(out)
+        self.assertEqual(names, {"tests/test_p.py::test_x", "tests/test_p.py::T::test_y[a b]",
+                                 "tests/test_q.py"})
+        self.assertEqual({n for n in names if could_not_load(n)}, {"tests/test_q.py"})
+
+    def test_unittest(self):
+        out = ("ERROR: acceptance.test_a (unittest.loader._FailedTest.acceptance.test_a)\n"
+               "FAIL: test_b (test_a.T.test_b)\n")
+        self.assertEqual([could_not_load(n) for n in sorted(failing_tests(out))], [True, False])
+
+    def test_a_run_that_did_not_finish_forgets_the_one_before(self):
+        with tempfile.TemporaryDirectory() as t:
+            ws = Workspace(Path(t), False, [sys.executable, "-c", "print('FAIL: a'); exit(1)"])
+            ws.run_tests()
+            self.assertEqual((ws.last_finished, ws.last_failing), (True, {"a"}))
+            ws.test_cmd = [sys.executable, "-c", "import time; time.sleep(30)"]
+            ws.run_tests(timeout=1)
+            self.assertEqual((ws.last_finished, ws.last_failing), (False, set()))
+            ws.test_cmd = ["no-such-program-here"]
+            ws.run_tests()
+            self.assertFalse(ws.last_finished)
 
 
 class TestSpecGate(unittest.TestCase):

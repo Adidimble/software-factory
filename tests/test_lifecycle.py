@@ -1,6 +1,7 @@
 """Pause, approve, revise, stop, resume, lock - end to end on scripted runs."""
 import json
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -98,6 +99,58 @@ class Lifecycle(Runs):
             self.assertTrue(locks.is_held(self.run / "lock"))
             self.assertEqual(self.cli("resume", "r1", "--quiet"), 4)
         self.assertFalse(locks.is_held(self.run / "lock"))
+
+
+class Example(Runs):
+    """The bundled library: code that exists, changed for real by a scripted model."""
+
+    def setUp(self):
+        super().setUp()
+        self.repo = self.t / "example"
+        shutil.copytree(ROOT / "example", self.repo, ignore=shutil.ignore_patterns(".git", "__pycache__"))
+
+    def divide(self, *extra):
+        self.cli("run", "Add division to the calc library, with a clear error when dividing by zero",
+                 "--repo", str(self.repo), "--mock", "--quiet", *extra)
+        self.run = next(d for d in (self.t / "runs").iterdir() if d.is_dir())
+        return json.loads((self.run / "result.json").read_text(encoding="utf-8"))
+
+    def tasks(self, result):
+        return [t["title"] for t in result["tasks"]]
+
+    def test_division_is_added_to_the_library_itself(self):
+        result = self.divide()
+        self.assertEqual([g["gate"] for g in result["gates"] if not g["pass"]], [], result["reason"])
+        self.assertEqual(len(result["gates"]), 5)
+        self.assertIn("3 new failing test(s)", result["gates"][2]["detail"])
+        self.assertEqual(len(result["stated_requirements"]), 2)
+        branch = f"factory/int-{result['run_id']}"
+        changed = worktree.git(self.repo, "diff", "--name-only", f"HEAD...{branch}").split()
+        self.assertEqual(changed, ["calc/__init__.py", "tests/acceptance/__init__.py",
+                                   "tests/acceptance/test_division.py"])
+        worktree.git(self.repo, "checkout", "-q", branch)       # and the library's own tests agree
+        own = subprocess.run([sys.executable, "tests/run_tests.py"], cwd=self.repo, capture_output=True)
+        self.assertEqual(own.returncode, 0, own.stdout)
+
+    def test_new_tests_that_never_run_stop_the_build(self):
+        """Red because of old failures, and red because no test is found."""
+        for command in ("python tests/run_tests.py", "python -m unittest discover -s tests -p none_*.py"):
+            with self.subTest(command):
+                shutil.rmtree(self.t / "runs", ignore_errors=True)
+                result = self.divide("--test-cmd", command)
+                self.assertEqual(result["status"], "blocked")
+                self.assertIn("G2a-redfirst", result["reason"])
+                self.assertNotIn("Add divide to calc", self.tasks(result))      # no code was paid for
+
+    def test_a_rewritten_suite_is_still_compared_with_the_original_code(self):
+        self.divide("--test-cmd", "python tests/run_tests.py")
+        state = RunState.load(self.run / "state.json")
+        self.assertEqual(state.acceptance_files, [])
+        before = state.tests_before
+        self.assertTrue(before["finished"])
+        with mock.patch("minifactory.tools.Workspace.run_tests", return_value=(True, "ok")):
+            self.cli("resume", self.run.name, "--quiet")
+        self.assertEqual(RunState.load(self.run / "state.json").tests_before, before)
 
 
 class SpecRepair(Runs):

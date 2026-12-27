@@ -25,7 +25,8 @@
 ```
 
 `tests/acceptance/__init__.py` and `tests/__init__.py` must both exist or
-`unittest discover` will not find the acceptance suite.
+`unittest discover` will not find the acceptance suite. An existing project may
+lack them: then add them along with the suite.
 
 ## How tests import the code
 

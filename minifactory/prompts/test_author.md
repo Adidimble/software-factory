@@ -44,5 +44,10 @@ a whole class of inputs, not about one example.
   success.** Read the failures to confirm they are the right failures - the
   ones your criteria predict - and not import errors or syntax errors, which
   would mean the suite never ran at all.
+- Check that your tests are in that output by name. "Ran 0 tests", or only
+  failures that were there before, means the test command does not find your
+  files: move them, or add what discovery needs (for Python, an `__init__.py`
+  in each new folder under `tests/`). The factory compares the failures with
+  those from before your suite and stops the run if none of them are new.
 - Report `done: true` with every file you wrote listed in `files`. They will be
   frozen immediately and no later agent will be able to change them.

@@ -16,6 +16,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from .state import save_json
+from .tools import could_not_load
 
 AC_RE = re.compile(r"^\s*(AC-\d+)\s*:", re.M)
 EARS_RE = re.compile(r"\b(shall|WHEN|THEN|WHILE|IF)\b")
@@ -56,16 +57,39 @@ def gate_red_first(state) -> tuple[bool, str]:
     that passes. It is the cheapest possible check and it catches the most
     corrosive failure in the whole pipeline: tests written to agree with the
     code rather than with the spec.
+
+    A red test command is not enough. It is also red when it finds no tests,
+    hangs, cannot start, or was failing already. So the failure has to be one
+    that adding the suite caused: a failing test that was not failing before, or
+    a command that was green until then. Anything we cannot tell is refused.
     """
-    if not state.red_proof["ran"]:
+    proof = state.red_proof
+    if not proof["ran"]:
         return False, "the acceptance suite was never run against the stubs"
-    if not state.red_proof["failed"]:
+    if not proof["failed"]:
         return False, ("the acceptance suite PASSED against unimplemented stubs - "
                        "it asserts nothing and proves nothing")
-    if state.red_proof.get("compile_error"):
+    if proof.get("compile_error"):
         return False, ("the suite did not compile, so it never ran - a build error is "
                        "not a red test")
-    return True, f"suite failed against stubs as required ({state.red_proof['detail']})"
+    if "finished" not in proof:
+        # Saved by a version that kept no such evidence, and there is no
+        # measuring it now: the code the suite had to fail without exists.
+        return True, (f"suite failed against stubs ({proof['detail']}); recorded by an earlier "
+                      "version, which did not check that the new tests ran")
+    if not proof["finished"]:
+        return False, f"the test command did not run to the end ({proof['detail']})"
+    new = proof.get("new_failures", [])
+    if not new and not proof.get("was_green"):
+        return False, ("the test command fails, but it failed before the acceptance suite was "
+                       f"added too, and no new failing test shows up [{proof['detail']}]. Either "
+                       "it does not run the new tests, or its output names no tests we can read")
+    # In a new project every import has a stub behind it, so a suite that cannot
+    # load is broken. In an existing one it may be importing what is to be built.
+    if new and state.mode == "greenfield" and all(map(could_not_load, new)):
+        return False, ("the acceptance suite could not be loaded, so none of its tests ran: "
+                       + ", ".join(new[:3]))
+    return True, f"suite failed against stubs as required ({proof['detail']})"
 
 
 def gate_spec(state) -> tuple[bool, str]:

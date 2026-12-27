@@ -146,7 +146,7 @@ class Ledger:
     _ICONS = {
         "run_start": "[>]", "intake": "[i]", "requirement": "[\"]",
         "assumption": "[~]", "spec": "[S]", "clarify": "[?]", "phase": "[=]",
-        "freeze": "[L]", "redproof": "[r]", "gate": "[G]", "dispatch": "[+]",
+        "freeze": "[L]", "tests_before": "[b]", "redproof": "[r]", "gate": "[G]", "dispatch": "[+]",
         "subagent_done": "[<]", "tool": "[.]", "verify": "[T]", "review": "[R]",
         "finding": "[!]", "halt": "[#]", "llm_call": "[$]", "worktree": "[W]",
         "integrate": "[M]", "escalate": "[!]",

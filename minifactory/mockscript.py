@@ -8,12 +8,15 @@ the gates really evaluate. Ask for a bare calculator and you get an all-assumed
 spec; ask for one "with a history feature" and a REQ appears, an AC covers it,
 and the generated code and tests both grow to match.
 
-Greenfield only - it generates a project from scratch. For a brownfield repo,
-run without --mock.
+It generates a calculator from scratch, whatever repository it is pointed at.
+The one exception is the bundled example/ library asked for division: that has
+its own trace (the end of this file), which changes existing code. For any other
+brownfield repo, run without --mock.
 """
 from __future__ import annotations
 
 import re
+from pathlib import Path
 
 # ---------------------------------------------------------------------------
 # What did the request actually ask for?
@@ -409,7 +412,8 @@ def _scaffold(ctx):
 def _test_author(ctx):
     f = features(ctx["intent"])
     return [
-        [("write_file", {"path": "tests/acceptance/test_acceptance.py", "content": _tests_src(f)})],
+        [("write_file", {"path": "tests/acceptance/__init__.py", "content": ""}),
+         ("write_file", {"path": "tests/acceptance/test_acceptance.py", "content": _tests_src(f)})],
         [("run_tests", {"reason": "confirm the suite fails against the stubs, as it must"})],
         [("report", {"done": True,
                      "summary": "Acceptance suite written from the spec. It fails against the "
@@ -647,3 +651,184 @@ SCRIPT.update({
     "pr_lens:operational": _pr_operational,
     "pr_lens_overflow": [[("report_findings", {"findings": [], "summary": "out of turns"})]],
 })
+
+
+# ---------------------------------------------------------------------------
+# The bundled example/: adding division to a library that already exists.
+#
+# The brownfield half of the demonstration. The explorer reads the real files,
+# the suite goes next to the tests that are there, and the coder edits
+# calc/__init__.py instead of starting a new package.
+# ---------------------------------------------------------------------------
+_CALC = "calc/__init__.py"
+_CALC_TEST = "tests/acceptance/test_division.py"
+_CALC_OLD = "def subtract(a, b):\n    return a - b\n"
+_CALC_NEW = _CALC_OLD + '''
+
+def divide(a, b):
+    """Return a / b. Raises ValueError when b is zero."""
+    if b == 0:
+        raise ValueError(f"cannot divide {a} by zero")
+    return a / b
+'''
+_CALC_TESTS = '''"""Acceptance suite for division. FROZEN - written from the spec before the code.
+
+No implementer may edit this file; the factory's tooling refuses the write.
+"""
+import os
+import sys
+import unittest
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+
+import calc  # noqa: E402
+
+
+class TestDivision(unittest.TestCase):
+    def test_AC_1_divide_returns_the_quotient(self):
+        """AC-1: WHEN one number is divided by another, THEN the quotient is returned."""
+        self.assertEqual(calc.divide(6, 3), 2)
+        self.assertEqual(calc.divide(-6, 3), -2)
+
+    def test_AC_2_dividing_by_zero_is_a_clear_error(self):
+        """AC-2: WHEN the divisor is zero, THEN ValueError names the problem."""
+        with self.assertRaises(ValueError) as caught:
+            calc.divide(1, 0)
+        self.assertIn("zero", str(caught.exception))
+
+    def test_AC_3_the_fractional_part_is_kept(self):
+        """AC-3: WHEN the quotient is not whole, THEN the fraction is kept."""
+        self.assertAlmostEqual(calc.divide(7, 2), 3.5)
+
+
+if __name__ == "__main__":
+    unittest.main()
+'''
+_DIVISION = re.compile(r"\b(?:add (?:a )?)?(?:division|divide)\b", re.I)
+_BY_ZERO = re.compile(r"\b(?:divid\w+|division) by zero\b", re.I)
+
+
+def _is_example(ctx) -> bool:
+    calc = Path(ctx.get("repo") or ".") / _CALC
+    return bool(_DIVISION.search(ctx["intent"])) and calc.is_file() \
+        and _CALC_OLD in calc.read_text(encoding="utf-8")
+
+
+def _calc_stated(intent: str) -> list[dict]:
+    found = [(_DIVISION, "the library can divide one number by another"),
+             (_BY_ZERO, "dividing by zero raises an error that says what went wrong")]
+    return [{"quote": _phrase(intent, m), "reading": reading}
+            for pattern, reading in found if (m := pattern.search(intent))]
+
+
+def _calc_intake(ctx):
+    reqs = _calc_stated(ctx["intent"])
+    return [[("intake_result", {
+        "archetype": "library",
+        "archetype_reason": "an existing library gains one function",
+        "stack": "python",
+        "stack_reason": "the repository is Python",
+        "stated_requirements": reqs,
+        "summary": f"{len(reqs)} stated requirement(s) for a library that already exists.",
+    })]]
+
+
+def _calc_spec(ctx):
+    zero = ({"provenance": "stated", "covers": ["REQ-2"]} if len(_calc_stated(ctx["intent"])) > 1
+            else {"provenance": "assumed", "covers": []})
+    return [[("emit_spec", {
+        "title": "division for calc",
+        "scope": "Add divide(a, b) to the existing calc library. add and subtract stay as they are.",
+        "acceptance_criteria": [
+            {"text": "WHEN one number is divided by another, THEN divide shall return the quotient.",
+             "provenance": "stated", "covers": ["REQ-1"]},
+            {"text": "WHEN the divisor is zero, THEN divide shall raise ValueError with a message "
+                     "that names the problem.", **zero},
+            {"text": "WHEN the quotient is not a whole number, THEN divide shall keep the "
+                     "fractional part.", "provenance": "inferred", "covers": []},
+        ],
+        "assumptions": [
+            {"claim": "The error is ValueError, not Python's own ZeroDivisionError.",
+             "because": "tests/run_tests.py already expects ValueError", "load_bearing": True},
+            {"claim": "Operands are not type-checked.",
+             "because": "add and subtract do not check theirs either", "load_bearing": False},
+        ],
+        "open_questions": [],
+        "out_of_scope": ["integer division and remainders", "changes to add and subtract"],
+        "public_surface": ["divide(a, b)"],
+        "risks": ["integer division used where true division was meant"],
+    })]]
+
+
+def _calc_explorer(_ctx):
+    return [
+        [("read_file", {"path": _CALC, "start": 1, "limit": 200}),
+         ("read_file", {"path": "tests/run_tests.py", "start": 1, "limit": 200})],
+        [("report", {"summary": "calc is one module at the repository root.", "artifacts": [
+            {"name": "import_path", "body": "`import calc`, with the repository root on sys.path. "
+                                            "The code is calc/__init__.py."},
+            {"name": "existing_tests", "body": "tests/run_tests.py is a script, so `unittest discover` "
+                                               "does not collect it. A new folder under tests/ needs "
+                                               "an __init__.py to be found."}]})],
+    ]
+
+
+def _calc_test_author(_ctx):
+    return [
+        [("write_file", {"path": "tests/acceptance/__init__.py", "content": ""}),
+         ("write_file", {"path": _CALC_TEST, "content": _CALC_TESTS})],
+        [("run_tests", {"reason": "confirm the suite fails while divide does not exist"})],
+        [("report", {"done": True, "summary": "One test per criterion; each fails because "
+                                              "calc.divide does not exist.",
+                     "files": [_CALC_TEST],
+                     "artifacts": [{"name": "test_map", "body": "test_AC_1 to test_AC_3 match AC-1 "
+                                                                "to AC-3."}]})],
+    ]
+
+
+def _calc_coder(_ctx):
+    return [
+        [("read_file", {"path": _CALC, "start": 1, "limit": 200})],
+        [("edit_file", {"path": _CALC, "old": _CALC_OLD, "new": _CALC_NEW})],
+        [("run_tests", {"reason": "prove every acceptance criterion before reporting"})],
+        [("report", {"done": True, "summary": "divide added; the frozen acceptance suite is green.",
+                     "artifacts": [{"name": "change_summary", "body": "calc/__init__.py gains divide: "
+                                    "true division, ValueError on a zero divisor."}]})],
+    ]
+
+
+def _calc_orchestrator(_ctx):
+    return [
+        [("dispatch_coder", {
+            "title": "Add divide to calc",
+            "instructions": "Add divide(a, b) to calc/__init__.py. The acceptance suite is frozen; "
+                            "make it pass without touching it.",
+            "acceptance": "the full suite is green",
+            "artifacts_required": ["change_summary"], "context_refs": ["ctx_001", "ctx_002"]})],
+        *ORCH[1:3],
+        [("finish", {"status": "done", "summary": "divide added to calc, frozen acceptance suite "
+                                                  "green, assumptions recorded for review."})],
+    ]
+
+
+def _calc_lens(_ctx):
+    return [LENS[0], [("report_findings", {"findings": [
+        {"location": _CALC,
+         "claim": "a zero of another numeric type is refused too, which the spec never states",
+         "failure_scenario": "calc.divide(1, 0.0) raises ValueError although float callers may "
+                             "expect infinity - defensible, but an undeclared decision.",
+         "severity": "accepted_risk"}]})]]
+
+
+def _either(example, otherwise):
+    """The example's trace when that is what we were pointed at."""
+    def turns(ctx):
+        chosen = example if _is_example(ctx) else otherwise
+        return chosen(ctx) if callable(chosen) else chosen
+    return turns
+
+
+SCRIPT.update({role: _either(example, SCRIPT.get(role, [])) for role, example in {
+    "intake": _calc_intake, "spec": _calc_spec, "explorer": _calc_explorer,
+    "test_author": _calc_test_author, "coder": _calc_coder,
+    "orchestrator": _calc_orchestrator, "lens": _calc_lens}.items()})

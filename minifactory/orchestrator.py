@@ -58,6 +58,8 @@ class Factory:
         self.ledger = ledger
         self.run_dir = cfg.run_dir
         self.needs_you = cfg.run_dir.parent / "needs_you.md"
+        if cfg.mock:
+            provider.ctx["repo"] = cfg.repo     # the script has a trace for the bundled example
         self.state = RunState(run_id=cfg.run_dir.name, intent=cfg.intent)
         self.integration = f"factory/int-{self.state.run_id}"
         self.original_branch = ""
@@ -172,6 +174,7 @@ class Factory:
 
         # -- phase 4: manufacture ground truth -----------------------------
         if not self.state.acceptance_files:
+            self._measure_before()
             halted = self._author_tests(spec_doc, layout)
             if halted:
                 return halted
@@ -321,16 +324,42 @@ class Factory:
                           status=task.status, turns=res.turns, artifacts=len(res.artifacts))
         return res if res.ok else None
 
+    def _measure_before(self) -> None:
+        """What the test command says without the acceptance suite.
+
+        A failure afterwards only proves something if it was not there already.
+        Kept across a rewrite of the suite: measuring again would count the
+        rejected suite's failures as old ones.
+        """
+        if self.state.tests_before:
+            return
+        worktree.git(self.cfg.repo, "checkout", "-q", self.integration)
+        ws = Workspace(self.cfg.repo, writable=False, test_cmd=self.cfg.test_cmd)
+        ok, out = ws.run_tests()
+        self.state.tests_before = {"ok": ok, "finished": ws.last_finished,
+                                   "failing": sorted(ws.last_failing)}
+        self.ledger.event("tests_before", ok=ok, failing=len(ws.last_failing), detail=_tail(out))
+        self._save()
+
     def _red_proof(self) -> None:
         """Run the acceptance suite against stubs. It MUST fail."""
         worktree.git(self.cfg.repo, "checkout", "-q", self.integration)
         ws = Workspace(self.cfg.repo, writable=False, test_cmd=self.cfg.test_cmd)
         ok, out = ws.run_tests()
         self.failing = ws.last_failing
-        self.state.red_proof = {"ran": True, "failed": not ok, "detail": _tail(out),
-                                "compile_error": "COMPILE ERROR" in out}
+        before = self.state.tests_before
+        new = sorted(ws.last_failing - set(before.get("failing", [])))
+        self.state.red_proof = {
+            "ran": True, "failed": not ok,
+            "detail": f"{len(new)} new failing test(s)" if new else _tail(out),
+            "compile_error": "COMPILE ERROR" in out,
+            "finished": ws.last_finished and before.get("finished", False),
+            "new_failures": new,
+            "was_green": before.get("ok", False),
+        }
         (self.run_dir / "red_proof.txt").write_text(out, encoding="utf-8")
         self.ledger.event("redproof", suite_failed=not ok,
+                          proved=gates.gate_red_first(self.state)[0],
                           detail=self.state.red_proof["detail"])
 
     # =====================================================================
