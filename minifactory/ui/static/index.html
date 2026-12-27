@@ -1,0 +1,37 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="factory-token" content="{{TOKEN}}">
+<title>Software Factory</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'%3E%3Crect width='24' height='24' rx='6' fill='%232a1833'/%3E%3Cpath d='M4 19V10l5 3v-3l5 3V5h5v14z' fill='%23ffd978'/%3E%3C/svg%3E">
+<script src="theme.js"></script>
+<link rel="stylesheet" href="style.css">
+<script src="app.js" defer></script>
+</head>
+<body>
+<a class="skip" href="#main">Skip to content</a>
+<div class="shell">
+  <nav id="rail" aria-label="Factory">
+    <a class="brand" href="#/"><span class="mark" aria-hidden="true"></span><span>Software<br>Factory</span></a>
+    <div id="links"></div>
+    <div id="needs"></div>
+    <div id="foot"></div>
+  </nav>
+  <div class="work">
+    <header class="bar">
+      <label for="account">Building as</label>
+      <select id="account"></select>
+      <span aria-hidden="true">in</span>
+      <button id="repo" type="button" class="picker" aria-haspopup="dialog">Choose a repository</button>
+    </header>
+    <p id="offline" class="offline" role="alert" hidden>The factory window is closed, so this page is not updating. Active runs carry on. Start it again with <code>python -m minifactory.cli ui</code>.</p>
+    <main id="main" tabindex="-1"></main>
+  </div>
+</div>
+<dialog id="dialog" aria-labelledby="dialog-title"></dialog>
+<div id="toast" role="status" aria-live="polite"></div>
+<noscript>This page needs JavaScript.</noscript>
+</body>
+</html>

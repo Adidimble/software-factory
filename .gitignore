@@ -1,0 +1,12 @@
+runs/
+build/
+__pycache__/
+*.pyc
+.factory-wt-*
+work/
+.toolchain/
+accounts.json
+.env
+*.tmp
+*.keystore
+*.jks
