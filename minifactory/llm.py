@@ -125,6 +125,18 @@ class AnthropicProvider:
 # ---------------------------------------------------------------------------
 # Claude Code CLI provider
 # ---------------------------------------------------------------------------
+def run_app(cmd: list[str], **kw):
+    """Run an AI's own program. These apps update themselves, and for a few seconds
+    while they do the program is not there, or not yet allowed to start."""
+    for wait in (5, 10, 15, 30, 60, 0):
+        try:
+            return subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", **kw)
+        except OSError as exc:
+            if not wait:
+                raise LLMError(f"{Path(cmd[0]).name} could not be started: {exc}") from exc
+        time.sleep(wait)
+
+
 class ClaudeCodeProvider:
     """Uses the machine's existing Claude Code login instead of an API key.
 
@@ -176,9 +188,8 @@ class ClaudeCodeProvider:
                 sid = str(uuid.uuid4())
                 prompt, session = transcript(user), ["--session-id", sid]
             try:
-                p = subprocess.run(cmd + session, input=prompt, cwd=self.cwd, capture_output=True,
-                                   text=True, encoding="utf-8", errors="replace",
-                                   timeout=self.CALL_TIMEOUT, env=clean_env())
+                p = run_app(cmd + session, input=prompt, cwd=self.cwd,
+                            timeout=self.CALL_TIMEOUT, env=clean_env())
                 data = json.loads(p.stdout)
             except subprocess.TimeoutExpired:
                 err = f"timed out after {self.CALL_TIMEOUT}s"

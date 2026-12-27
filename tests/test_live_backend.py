@@ -48,6 +48,16 @@ class TestClaudeCodeProvider(unittest.TestCase):
         self.assertEqual(len({b.id for b in resp.content}), 2)
         self.assertEqual(resp.usage.usd, 0.01)
 
+    def test_an_app_that_is_updating_itself_is_waited_for(self):
+        gone = FileNotFoundError(2, "The system cannot find the file specified")
+        with mock.patch.object(llm.subprocess, "run", side_effect=[gone, gone, self.reply()]), \
+                mock.patch.object(llm.time, "sleep") as sleep:
+            self.assertEqual(len(self.call(self.provider()).content), 2)
+        self.assertEqual(sleep.call_count, 2)
+        with mock.patch.object(llm.subprocess, "run", side_effect=gone), mock.patch.object(llm.time, "sleep"):
+            with self.assertRaisesRegex(llm.LLMError, "could not be started"):   # a stopped run, not a crash
+                self.call(self.provider())
+
     def test_persistent_failure_is_an_llm_error_not_an_empty_answer(self):
         bad = self.reply(is_error=True, result="limit reached")
         with mock.patch.object(llm.subprocess, "run", return_value=bad), \

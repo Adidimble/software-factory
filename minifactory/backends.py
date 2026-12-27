@@ -23,7 +23,7 @@ from pathlib import Path
 from types import SimpleNamespace
 
 from . import ais, config
-from .llm import LLMError, briefing, reply_schema, transcript
+from .llm import LLMError, briefing, reply_schema, run_app, transcript
 
 
 class Passing(LLMError):
@@ -173,13 +173,9 @@ class AppProvider(JsonProvider):
 
     def _run(self, args: list[str], prompt: str, env: dict):
         try:
-            return subprocess.run([self.path, *args], input=prompt, cwd=self.cwd, env=env,
-                                  capture_output=True, text=True, encoding="utf-8", errors="replace",
-                                  timeout=self.TIMEOUT)
+            return run_app([self.path, *args], input=prompt, cwd=self.cwd, env=env, timeout=self.TIMEOUT)
         except subprocess.TimeoutExpired:
             raise Passing(f"no answer within {self.TIMEOUT}s") from None
-        except OSError as exc:
-            raise LLMError(f"{self.name} could not be started: {exc}") from exc
 
     @staticmethod
     def _tail(p) -> str:
