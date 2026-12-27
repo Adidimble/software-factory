@@ -445,3 +445,7 @@ a PR body is the spec the checker reads back out.
 [ARCHITECTURE.md](ARCHITECTURE.md) — every mechanism, the problem it solves,
 the open-source system that taught it, and where it lives. Plus a frank list of
 what this still does not solve.
+
+## Licence
+
+[MIT](LICENSE)
