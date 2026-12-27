@@ -1,12 +1,14 @@
 """The web interface: who may call it, what it will start, and what it reports."""
 import http.client
 import json
+import socket
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 import unittest
+from datetime import datetime
 from http.server import ThreadingHTTPServer
 from pathlib import Path
 from unittest import mock
@@ -124,8 +126,20 @@ class Access(Base):
 
     def test_bad_bodies_are_refused(self):
         ok = {"X-Factory-Token": "secret"}
-        for body in ("[]", "{", "x" * 100_001):
+        for body in ("[]", "{", "x" * 100_001, "x" * 700_000):
             self.assertEqual(self.call("POST", "/api/runs", body, **ok)[0], 400)
+
+    def test_a_refusal_waits_for_the_whole_request(self):
+        """Answering first and closing resets the connection, and the answer is lost."""
+        with socket.create_connection(("127.0.0.1", self.port), timeout=10) as s:
+            s.sendall(f"POST /api/runs HTTP/1.1\r\nHost: 127.0.0.1:{self.port}\r\n"
+                      "X-Factory-Token: guess\r\nContent-Length: 2\r\n\r\n".encode())
+            s.settimeout(0.5)
+            with self.assertRaises(TimeoutError):
+                s.recv(1)
+            s.settimeout(10)
+            s.sendall(b"{}")
+            self.assertIn(b" 403 ", s.recv(100))
 
 
 class Starting(Base):
@@ -184,6 +198,16 @@ class Starting(Base):
             self.runs.procs[ids[0]] = mock.Mock(poll=lambda: 0, returncode=0)
             self.runs.tick()
         self.assertEqual(started, ["me/app", "team/lib", "me/app"])
+
+    def test_runs_created_in_the_same_clock_tick_keep_their_order(self):
+        with mock.patch.object(server.time, "time", return_value=1000.0), \
+                mock.patch.object(server.secrets, "token_hex", side_effect=["ff", "aa", "55", "00"]), \
+                mock.patch.object(server, "datetime") as clock:
+            clock.now.return_value = datetime(2026, 1, 1)
+            ids = [self.runs.create(self.ask(prompt=f"job {i}"))["id"] for i in range(5)]
+        created = [self.runs.job(self.root / i)["created"] for i in ids]
+        self.assertEqual(created, sorted(set(created)))
+        self.assertNotEqual(ids, sorted(ids))           # the folder names alone would get it wrong
 
     def test_the_run_is_tied_to_its_account(self):
         run = self.runs.create(self.ask())["id"]

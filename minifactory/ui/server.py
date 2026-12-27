@@ -36,6 +36,7 @@ CHANGES = "Changes requested after reading the first spec:"
 MAX_BUDGET = 200.0
 MAX_CALLS = 5000
 MAX_DIFF = 600_000
+MAX_BODY = 100_000
 
 
 class Bad(ValueError):
@@ -281,6 +282,7 @@ class Runs:
         self.root.mkdir(parents=True, exist_ok=True)
         self.procs: dict[str, subprocess.Popen] = {}
         self.parsed: dict = {}
+        self.last_created = 0.0
         self.mutex = threading.RLock()
 
     # -- job files ----------------------------------------------------------
@@ -554,6 +556,9 @@ class Runs:
                 run_id = f"{datetime.now():%Y%m%d-%H%M%S}-{secrets.token_hex(2)}"
             d = self.root / run_id
             d.mkdir()
+            # The queue is ordered by this. Windows' clock moves in 15 ms steps, so
+            # two quick requests can read the same time; nudge the second one on.
+            self.last_created = max(time.time(), self.last_created + 0.001)
             argv = ["build", "--repo", repo, "--check", "--run-id", run_id,
                     "--work-dir", str(self.root.parent / "work"), *self.flags(limit)]
             argv += [] if demo else self.flags(choice)
@@ -564,7 +569,7 @@ class Runs:
             self.save(d, {"account": account, "repo": repo, "prompt": prompt, "new_repo": new_repo,
                           "public": bool(body.get("public")), "demo": demo, **limit, "issue": issue,
                           "ai": choice.to_json(),
-                          "created": time.time(), "pending": [*argv, "--", prompt]})
+                          "created": self.last_created, "pending": [*argv, "--", prompt]})
         return {"id": run_id}
 
     @staticmethod
@@ -793,9 +798,11 @@ def describe(events: list[dict], findings=()) -> list[dict]:
         elif k == "dispatch":
             add(e, f"Started: {e.get('title')}")
         elif k == "redproof":
-            add(e, "The new tests fail on the empty skeleton, as they should"
-                if e.get("suite_failed") else "The new tests passed with nothing built, so they "
-                "prove nothing", "good" if e.get("suite_failed") else "bad")
+            proved = e.get("proved", e.get("suite_failed"))
+            add(e, "The new tests fail before anything is built, as they should" if proved else
+                "Nothing shows that the new tests ran, so they prove nothing" if e.get("suite_failed")
+                else "The new tests passed with nothing built, so they prove nothing",
+                "good" if proved else "bad")
         elif k == "tool" and e.get("tool") == "run_tests":
             add(e, "Ran the tests: " + ("all pass" if e.get("ok") else "some still fail"))
         elif k == "tool" and e.get("tool") in ("write_file", "edit_file"):
@@ -929,14 +936,34 @@ def make_handler(runs: Runs, github: GitHub, token: str, port: int):
                     body = body.replace(b"{{TOKEN}}", token.encode())
                 self.send(200, body, TYPES[f.suffix])
 
+        def body(self) -> bytes | None:
+            """What was posted, or None if it is too long to be meant for us.
+
+            Read before anything is refused: closing a connection with unread data
+            in it resets it, and the caller then sees an error, not our answer.
+            """
+            size = int(self.headers.get("Content-Length") or 0)
+            if size < 0:
+                raise ValueError
+            self.connection.settimeout(10)      # a caller that promises more than it sends
+            if size <= MAX_BODY:
+                return self.rfile.read(size)
+            left = min(size, 10 * MAX_BODY)     # enough for an honest mistake
+            while left > 0 and (chunk := self.rfile.read(min(left, 65_536))):
+                left -= len(chunk)
+            return None
+
         def do_POST(self):
+            try:
+                raw = self.body()
+            except ValueError:
+                raw = None
             if not self.allowed(True):
                 return
             try:
-                size = int(self.headers.get("Content-Length") or 0)
-                if not 0 <= size <= 100_000:
+                if raw is None:
                     raise ValueError
-                body = json.loads(self.rfile.read(size) or b"{}")
+                body = json.loads(raw or b"{}")
                 if not isinstance(body, dict):
                     raise ValueError
             except ValueError:
