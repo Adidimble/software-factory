@@ -1,0 +1,19 @@
+[project]
+name = "minifactory"
+version = "0.1.0"
+description = "A minimal agentic software factory: stateless orchestrator, isolated workers, ground-truth gates."
+requires-python = ">=3.10"
+dependencies = []
+
+[project.optional-dependencies]
+live = ["anthropic>=1.14.0"]
+
+[project.scripts]
+minifactory = "minifactory.cli:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools.packages.find]
+include = ["minifactory*"]
